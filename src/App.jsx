@@ -496,21 +496,7 @@ export default function App() {
                   </button>
 
 
-                  {isEditing ? (
-                    <button
-                      onClick={handleSave}
-                      className="glass-card w-full py-2.5 rounded-2xl text-sm font-semibold text-[#1A344D] flex items-center justify-center gap-2 hover:bg-white/80 transition"
-                    >
-                      <Save size={16} /> Lưu thay đổi
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => setIsEditing(true)}
-                      className="glass-card w-full py-2.5 rounded-2xl text-sm font-semibold text-[#1A344D] flex items-center justify-center gap-2 hover:bg-white/80 transition"
-                    >
-                      <Edit3 size={16} /> Chỉnh sửa
-                    </button>
-                  )}
+                 
 
 
                   <button
@@ -902,21 +888,7 @@ function NavIcon({ active, onClick, title, children }) {
 
 
 function EditToggleButton({ isEditing, setIsEditing, onSave }) {
-  return isEditing ? (
-    <button
-      onClick={onSave}
-      className="glass-card px-4 py-2 rounded-xl text-xs font-semibold text-[#1A344D] flex items-center gap-1.5 hover:bg-white/80 transition"
-    >
-      <Save size={14} /> Lưu
-    </button>
-  ) : (
-    <button
-      onClick={() => setIsEditing(true)}
-      className="glass-card px-4 py-2 rounded-xl text-xs font-semibold text-[#1A344D] flex items-center gap-1.5 hover:bg-white/80 transition"
-    >
-      <Edit3 size={14} /> Chỉnh sửa
-    </button>
-  );
+return null;  
 }
 
 
