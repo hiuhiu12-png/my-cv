@@ -22,8 +22,17 @@ import {
   Trash2,
   Check,
   RotateCcw,
+  LogIn,
+  LogOut,
+  Lock,
 } from "lucide-react";
-
+import { doc, getDoc, setDoc } from "firebase/firestore";
+import {
+  onAuthStateChanged,
+  signInWithEmailAndPassword,
+  signOut,
+} from "firebase/auth";
+import { db, auth } from "./firebase";
 
 const DEFAULT_DATA = {
   greeting: "Chào ngày mới",
@@ -138,6 +147,7 @@ const DEFAULT_DATA = {
   ],
 };
 
+const CV_DOC_REF = doc(db, "cv", "main");
 
 function getPageFromHash() {
   const hash = window.location.hash.replace("#", "");
@@ -145,28 +155,48 @@ function getPageFromHash() {
   return valid.includes(hash) ? hash : "home";
 }
 
-
 export default function App() {
-  const [data, setData] = useState(() => {
-    try {
-      const saved = localStorage.getItem("hieu_bento_cv_v2");
-      return saved ? JSON.parse(saved) : DEFAULT_DATA;
-    } catch {
-      return DEFAULT_DATA;
-    }
-  });
-
-
+  const [data, setData] = useState(DEFAULT_DATA);
   const [page, setPage] = useState(() => getPageFromHash());
-  const [isLoading, setIsLoading] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState("");
 
+  // Trạng thái đăng nhập Admin
+  const [user, setUser] = useState(null);
+  const [loginEmail, setLoginEmail] = useState("nguyenbaohieu53@gmail.com");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loggingIn, setLoggingIn] = useState(false);
 
+  // Theo dõi trạng thái đăng nhập Firebase Auth
   useEffect(() => {
-    localStorage.setItem("hieu_bento_cv_v2", JSON.stringify(data));
-  }, [data]);
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      if (!currentUser) {
+        setIsEditing(false);
+      }
+    });
+    return () => unsubscribe();
+  }, []);
 
+  // Tải dữ liệu CV từ Cloud Firestore khi mở trang
+  useEffect(() => {
+    async function loadCV() {
+      try {
+        const snap = await getDoc(CV_DOC_REF);
+        if (snap.exists()) {
+          setData({ ...DEFAULT_DATA, ...snap.data() });
+        }
+      } catch (err) {
+        console.error("Lỗi tải dữ liệu từ Firestore:", err);
+      } finally {
+        setIsLoading(false);
+      }
+    }
+    loadCV();
+  }, []);
 
   useEffect(() => {
     const onHashChange = () => {
@@ -181,6 +211,10 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHashChange);
   }, []);
 
+  const showToast = (msg) => {
+    setSavedNotice(msg);
+    setTimeout(() => setSavedNotice(""), 2500);
+  };
 
   const navigateTo = (targetPage) => {
     if (targetPage === page) return;
@@ -192,23 +226,54 @@ export default function App() {
     }, 220);
   };
 
-
-  const handleSave = () => {
-    setIsEditing(false);
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2000);
-  };
-
-
-  const resetDefault = () => {
-    if (window.confirm("Khôi phục lại toàn bộ dữ liệu CV ban đầu?")) {
-      localStorage.removeItem("hieu_bento_cv_v2");
-      setData(DEFAULT_DATA);
-      setSavedNotice(true);
-      setTimeout(() => setSavedNotice(false), 2000);
+  const saveToFirestore = async (nextData = data) => {
+    if (!user) return;
+    setIsSaving(true);
+    try {
+      await setDoc(CV_DOC_REF, nextData);
+      setIsEditing(false);
+      showToast("Đã lưu lên Firebase!");
+    } catch (err) {
+      console.error("Lỗi lưu Firestore:", err);
+      alert("Không thể lưu dữ liệu. Hãy kiểm tra quyền (Rules) trên Firestore.");
+    } finally {
+      setIsSaving(false);
     }
   };
 
+  const handleSave = () => {
+    saveToFirestore(data);
+  };
+
+  const resetDefault = async () => {
+    if (!user) return;
+    if (window.confirm("Khôi phục lại toàn bộ dữ liệu CV ban đầu trên Firebase?")) {
+      setData(DEFAULT_DATA);
+      await saveToFirestore(DEFAULT_DATA);
+    }
+  };
+
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    setLoginError("");
+    setLoggingIn(true);
+    try {
+      await signInWithEmailAndPassword(auth, loginEmail.trim(), loginPassword);
+      setLoginPassword("");
+      showToast("Đã đăng nhập Admin!");
+    } catch (err) {
+      console.error(err);
+      setLoginError("Email hoặc mật khẩu chưa đúng.");
+    } finally {
+      setLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await signOut(auth);
+    setIsEditing(false);
+    showToast("Đã đăng xuất!");
+  };
 
   const updateSkill = (index, field, value) => {
     const next = [...data.skills];
@@ -219,7 +284,6 @@ export default function App() {
     setData({ ...data, skills: next });
   };
 
-
   const addAchievement = () => {
     setData({
       ...data,
@@ -228,8 +292,8 @@ export default function App() {
         ...data.achievements,
       ],
     });
+    setIsEditing(true);
   };
-
 
   const removeAchievement = (idx) => {
     setData({
@@ -238,14 +302,11 @@ export default function App() {
     });
   };
 
-
   return (
     <div className="min-h-screen w-full relative overflow-x-hidden flex items-center justify-center p-4 md:p-8">
       {/* Khai báo font chữ chuẩn tiếng Việt */}
       <style>{`
         @import url('https://fonts.googleapis.com/css2?family=Playfair+Display:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
-
-
         body {
           font-family: 'Plus Jakarta Sans', sans-serif !important;
           color: #4A6580;
@@ -254,7 +315,6 @@ export default function App() {
           font-family: 'Playfair Display', serif !important;
         }
       `}</style>
-
 
       {/* Bong bóng nước loang 3D nền */}
       <div
@@ -281,14 +341,12 @@ export default function App() {
         }}
       />
 
-
       {savedNotice && (
         <div className="fixed top-5 right-5 z-50 glass-card px-4 py-2 rounded-full flex items-center gap-2 text-sm font-semibold text-[#1A344D]">
           <Check size={16} className="text-[#62DFE0]" />
-          Đã lưu thay đổi!
+          {savedNotice}
         </div>
       )}
-
 
       {/* KHUNG KÍNH CHÍNH (Glass Shell Bento) */}
       <div className="glass-shell w-full max-w-5xl rounded-[32px] p-6 md:p-10 relative z-10 min-h-[580px] flex flex-col justify-between">
@@ -302,12 +360,20 @@ export default function App() {
             {/* CỘT TRÁI */}
             <div className="lg:col-span-5 flex flex-col justify-between py-2">
               <div className="space-y-4">
-                <div className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4A6580]">
-                  <span>{data.greeting}</span>
-                  <Sparkles size={15} className="text-amber-400" />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-sm font-medium text-[#4A6580]">
+                    <span>{data.greeting}</span>
+                    <Sparkles size={15} className="text-amber-400" />
+                  </div>
+                  {user && (
+                    <EditToggleButton
+                      isEditing={isEditing}
+                      setIsEditing={setIsEditing}
+                      onSave={handleSave}
+                      isSaving={isSaving}
+                    />
+                  )}
                 </div>
-
-
                 {isEditing ? (
                   <div className="space-y-3">
                     <input
@@ -340,8 +406,6 @@ export default function App() {
                     </p>
                   </>
                 )}
-
-
                 {!isEditing && (
                   <div className="space-y-1.5 pt-2 text-xs text-[#4A6580]">
                     <div className="flex items-center gap-2">
@@ -359,11 +423,8 @@ export default function App() {
                   </div>
                 )}
               </div>
-
-
               <NavDock page={page} navigateTo={navigateTo} />
             </div>
-
 
             {/* CỘT PHẢI: CÁC THẺ BENTO */}
             <div className="lg:col-span-7 flex flex-col gap-5">
@@ -377,8 +438,6 @@ export default function App() {
                     Xem hồ sơ <ArrowRight size={13} />
                   </span>
                 </div>
-
-
                 <div className="grid grid-cols-3 gap-3 items-center">
                   <div className="flex items-center gap-3">
                     <div
@@ -398,16 +457,12 @@ export default function App() {
                       <div className="text-[11px] text-[#4A6580]">sẵn sàng</div>
                     </div>
                   </div>
-
-
                   <div className="glass-card rounded-2xl py-3 px-3 text-center">
                     <div className="text-base md:text-lg font-bold text-[#1A344D]">
                       {data.yearStudy}
                     </div>
                     <div className="text-[11px] text-[#4A6580]">VKU</div>
                   </div>
-
-
                   <div className="glass-card rounded-2xl py-3 px-3 text-center">
                     <div className="text-base md:text-lg font-bold text-[#1A344D]">
                       {data.skills.length}
@@ -416,7 +471,6 @@ export default function App() {
                   </div>
                 </div>
               </div>
-
 
               <div className="grid grid-cols-1 md:grid-cols-12 gap-5 flex-1">
                 <div
@@ -427,8 +481,6 @@ export default function App() {
                     <h2 className="text-sm font-semibold text-[#1A344D]">Kỹ năng & Thế mạnh</h2>
                     <span className="text-[11px] text-[#6A9EFF] font-medium">Chi tiết →</span>
                   </div>
-
-
                   <svg viewBox="0 0 260 60" className="w-full h-14 overflow-visible mb-2">
                     <defs>
                       <linearGradient id="waveGrad" x1="0" y1="0" x2="1" y2="0">
@@ -452,8 +504,6 @@ export default function App() {
                       strokeLinecap="round"
                     />
                   </svg>
-
-
                   <div className="flex items-end justify-between gap-2 h-24 pt-2">
                     {data.skills.slice(0, 6).map((skill, idx) => (
                       <div key={idx} className="flex-1 flex flex-col items-center gap-1.5 h-full justify-end">
@@ -470,7 +520,6 @@ export default function App() {
                   </div>
                 </div>
 
-
                 <div className="md:col-span-5 flex flex-col justify-between gap-3">
                   <div
                     onClick={() => navigateTo("objective")}
@@ -486,19 +535,12 @@ export default function App() {
                       {data.objectives[0]?.content}
                     </div>
                   </div>
-
-
                   <button
                     onClick={() => navigateTo("achievements")}
                     className="btn-gradient w-full py-3 rounded-2xl text-sm font-semibold transition-transform active:scale-95 hover:opacity-95"
                   >
                     Khám phá
                   </button>
-
-
-                 
-
-
                   <button
                     onClick={() => navigateTo("settings")}
                     className="glass-card w-full py-2.5 rounded-2xl text-sm font-semibold text-[#1A344D] flex items-center justify-center gap-2 hover:bg-white/80 transition"
@@ -515,7 +557,14 @@ export default function App() {
             page={page}
             navigateTo={navigateTo}
             action={
-              <EditToggleButton isEditing={isEditing} setIsEditing={setIsEditing} onSave={handleSave} />
+              user && (
+                <EditToggleButton
+                  isEditing={isEditing}
+                  setIsEditing={setIsEditing}
+                  onSave={handleSave}
+                  isSaving={isSaving}
+                />
+              )
             }
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -527,7 +576,6 @@ export default function App() {
                 <InfoRow icon={<Mail size={16} />} label="Email" value={data.email} isEditing={isEditing} onChange={(v) => setData({ ...data, email: v })} />
                 <InfoRow icon={<MapPin size={16} />} label="Địa điểm" value={data.location} isEditing={isEditing} onChange={(v) => setData({ ...data, location: v })} />
               </div>
-
 
               <div className="space-y-5">
                 <div className="glass-card rounded-3xl p-6 space-y-3">
@@ -574,7 +622,6 @@ export default function App() {
                   )}
                 </div>
 
-
                 <div className="glass-card rounded-3xl p-6 space-y-2.5">
                   <h3 className="font-display text-lg text-[#1A344D] flex items-center gap-2">
                     <Award size={18} className="text-[#62DFE0]" />
@@ -596,7 +643,14 @@ export default function App() {
             page={page}
             navigateTo={navigateTo}
             action={
-              <EditToggleButton isEditing={isEditing} setIsEditing={setIsEditing} onSave={handleSave} />
+              user && (
+                <EditToggleButton
+                  isEditing={isEditing}
+                  setIsEditing={setIsEditing}
+                  onSave={handleSave}
+                  isSaving={isSaving}
+                />
+              )
             }
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -633,8 +687,6 @@ export default function App() {
                           </>
                         )}
                       </div>
-
-
                       <div className="w-full h-2.5 rounded-full bg-white/70 overflow-hidden p-[1px]">
                         <div
                           className="h-full rounded-full transition-all duration-500"
@@ -644,8 +696,6 @@ export default function App() {
                           }}
                         />
                       </div>
-
-
                       {isEditing ? (
                         <input
                           value={skill.detail || ""}
@@ -665,7 +715,6 @@ export default function App() {
                 </div>
               </div>
 
-
               <div className="space-y-5">
                 <div className="glass-card rounded-3xl p-6 space-y-3">
                   <h3 className="font-display text-xl text-[#1A344D] flex items-center gap-2">
@@ -681,7 +730,6 @@ export default function App() {
                     </div>
                   ))}
                 </div>
-
 
                 <div className="glass-card rounded-3xl p-6 space-y-3">
                   <h3 className="font-display text-lg text-[#1A344D] flex items-center gap-2">
@@ -704,7 +752,14 @@ export default function App() {
             page={page}
             navigateTo={navigateTo}
             action={
-              <EditToggleButton isEditing={isEditing} setIsEditing={setIsEditing} onSave={handleSave} />
+              user && (
+                <EditToggleButton
+                  isEditing={isEditing}
+                  setIsEditing={setIsEditing}
+                  onSave={handleSave}
+                  isSaving={isSaving}
+                />
+              )
             }
           >
             <div className="grid grid-cols-1 gap-4">
@@ -739,15 +794,22 @@ export default function App() {
             page={page}
             navigateTo={navigateTo}
             action={
-              <div className="flex items-center gap-2">
-                <EditToggleButton isEditing={isEditing} setIsEditing={setIsEditing} onSave={handleSave} />
-                <button
-                  onClick={addAchievement}
-                  className="btn-gradient px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Plus size={15} /> Thêm mới
-                </button>
-              </div>
+              user && (
+                <div className="flex items-center gap-2">
+                  <EditToggleButton
+                    isEditing={isEditing}
+                    setIsEditing={setIsEditing}
+                    onSave={handleSave}
+                    isSaving={isSaving}
+                  />
+                  <button
+                    onClick={addAchievement}
+                    className="btn-gradient px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Plus size={15} /> Thêm mới
+                  </button>
+                </div>
+              )
             }
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -803,52 +865,111 @@ export default function App() {
             </div>
           </SubPage>
         ) : (
-          <SubPage title="Cài đặt" page={page} navigateTo={navigateTo}>
-            <div className="glass-card rounded-3xl p-6 max-w-lg space-y-5">
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-[#1A344D]">
-                  Mức độ sẵn sàng (%)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={data.completion}
-                  onChange={(e) =>
-                    setData({
-                      ...data,
-                      completion: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                    })
-                  }
-                  className="w-full bg-white/65 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
-                />
-              </div>
-
-
-              <div className="space-y-2">
-                <label className="text-xs font-semibold text-[#1A344D]">Trình độ hiển thị</label>
-                <input
-                  value={data.yearStudy}
-                  onChange={(e) => setData({ ...data, yearStudy: e.target.value })}
-                  className="w-full bg-white/65 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
-                />
-              </div>
-
-
-              <button
-                onClick={resetDefault}
-                className="w-full py-2.5 rounded-2xl bg-white/75 hover:bg-white text-sm font-semibold text-rose-500 flex items-center justify-center gap-2 transition"
+          <SubPage title="Cài đặt & Quản trị" page={page} navigateTo={navigateTo}>
+            {!user ? (
+              <form
+                onSubmit={handleLogin}
+                className="glass-card rounded-3xl p-6 max-w-md space-y-4"
               >
-                <RotateCcw size={15} /> Khôi phục dữ liệu mặc định
-              </button>
-            </div>
+                <div className="flex items-center gap-2 text-[#1A344D] font-semibold">
+                  <Lock size={18} className="text-[#6A9EFF]" />
+                  Đăng nhập Admin để chỉnh sửa CV
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#4A6580]">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={loginEmail}
+                    onChange={(e) => setLoginEmail(e.target.value)}
+                    className="w-full bg-white/70 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-[#4A6580]">Mật khẩu</label>
+                  <input
+                    type="password"
+                    required
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu Firebase..."
+                    className="w-full bg-white/70 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
+                  />
+                </div>
+                {loginError && (
+                  <div className="text-xs font-medium text-rose-500">{loginError}</div>
+                )}
+                <button
+                  type="submit"
+                  disabled={loggingIn}
+                  className="btn-gradient w-full py-2.5 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <LogIn size={16} />
+                  {loggingIn ? "Đang đăng nhập..." : "Đăng nhập"}
+                </button>
+              </form>
+            ) : (
+              <div className="glass-card rounded-3xl p-6 max-w-lg space-y-5">
+                <div className="flex items-center justify-between gap-2 pb-3 border-b border-white/60">
+                  <div className="text-xs text-[#4A6580]">
+                    Đang đăng nhập:{" "}
+                    <span className="font-semibold text-[#1A344D]">{user.email}</span>
+                  </div>
+                  <button
+                    onClick={handleLogout}
+                    className="text-xs font-semibold text-rose-500 flex items-center gap-1 hover:underline"
+                  >
+                    <LogOut size={14} /> Đăng xuất
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-[#1A344D]">
+                    Mức độ sẵn sàng (%)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    value={data.completion}
+                    onChange={(e) =>
+                      setData({
+                        ...data,
+                        completion: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
+                      })
+                    }
+                    className="w-full bg-white/65 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="text-xs font-semibold text-[#1A344D]">Trình độ hiển thị</label>
+                  <input
+                    value={data.yearStudy}
+                    onChange={(e) => setData({ ...data, yearStudy: e.target.value })}
+                    className="w-full bg-white/65 rounded-xl px-4 py-2 text-sm text-[#1A344D] outline-none"
+                  />
+                </div>
+                <button
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="btn-gradient w-full py-2.5 rounded-2xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                >
+                  <Save size={15} /> {isSaving ? "Đang lưu..." : "Lưu thay đổi lên Firebase"}
+                </button>
+                <button
+                  onClick={resetDefault}
+                  className="w-full py-2.5 rounded-2xl bg-white/75 hover:bg-white text-sm font-semibold text-rose-500 flex items-center justify-center gap-2 transition"
+                >
+                  <RotateCcw size={15} /> Khôi phục dữ liệu mặc định
+                </button>
+              </div>
+            )}
           </SubPage>
         )}
       </div>
     </div>
   );
 }
-
 
 function NavDock({ page, navigateTo }) {
   return (
@@ -869,7 +990,6 @@ function NavDock({ page, navigateTo }) {
   );
 }
 
-
 function NavIcon({ active, onClick, title, children }) {
   return (
     <button
@@ -886,11 +1006,24 @@ function NavIcon({ active, onClick, title, children }) {
   );
 }
 
-
-function EditToggleButton({ isEditing, setIsEditing, onSave }) {
-return null;  
+function EditToggleButton({ isEditing, setIsEditing, onSave, isSaving }) {
+  return isEditing ? (
+    <button
+      onClick={onSave}
+      disabled={isSaving}
+      className="btn-gradient px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 disabled:opacity-60"
+    >
+      <Save size={15} /> {isSaving ? "Đang lưu..." : "Lưu"}
+    </button>
+  ) : (
+    <button
+      onClick={() => setIsEditing(true)}
+      className="glass-card px-4 py-2 rounded-xl text-xs font-semibold text-[#1A344D] flex items-center gap-1.5 hover:bg-white/80 transition"
+    >
+      <Edit3 size={15} /> Chỉnh sửa
+    </button>
+  );
 }
-
 
 function SubPage({ title, page, navigateTo, action, children }) {
   return (
@@ -904,13 +1037,10 @@ function SubPage({ title, page, navigateTo, action, children }) {
         </div>
         <div>{children}</div>
       </div>
-
-
       <NavDock page={page} navigateTo={navigateTo} />
     </div>
   );
 }
-
 
 function InfoRow({ icon, label, value, isEditing, onChange }) {
   return (
@@ -935,4 +1065,3 @@ function InfoRow({ icon, label, value, isEditing, onChange }) {
     </div>
   );
 }
-
